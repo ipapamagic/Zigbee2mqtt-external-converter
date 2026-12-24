@@ -1,0 +1,16 @@
+# Local copies of the upstream source code
+upstream/
+# Local working notes and patches for an upstream contribution
+upstream-pr/
+node_modules/
+__pycache__/
+.venv/
+.DS_Store
+# Zigbee2MQTT data can contain network keys and device addresses
+configuration.yaml
+database.db*
+coordinator_backup.json
+*.log
+*.pcap
+*.pcapng
+.env

@@ -1,0 +1,15 @@
+{
+    "name": "zigbee2mqtt-external-converter",
+    "version": "0.2.0",
+    "private": true,
+    "type": "module",
+    "description": "Zigbee2MQTT external converter for Aqara H1 clothes drying rack",
+    "scripts": {
+        "test": "node --test test/*.test.mjs",
+        "test:integration": "node test/integration/z2m.cjs"
+    },
+    "devDependencies": {
+        "zigbee-herdsman": "11.3.0",
+        "zigbee-herdsman-converters": "26.139.0"
+    }
+}

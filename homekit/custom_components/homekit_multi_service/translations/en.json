@@ -1,0 +1,66 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Combine entities into one HomeKit accessory",
+        "description": "This creates a new HomeKit bridge with its own pairing. The built-in HomeKit Bridge is not changed.",
+        "data": {
+          "name": "Name in Apple Home",
+          "primary": "Main entity",
+          "secondary": "Switches",
+          "port": "Port"
+        },
+        "data_description": {
+          "primary": "A cover. Garage doors, gates and doors are not supported.",
+          "secondary": "Each one becomes a switch of the same accessory. Switches are named after their entities.",
+          "port": "Every accessory needs its own port. Apple devices must be able to reach it."
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "Enter a name with letters or digits, up to 64 characters.",
+      "entity_not_found": "An entity does not exist.",
+      "domain_not_supported": "Only a cover is supported as the main entity, and only switches below it.",
+      "entity_duplicated": "An entity is selected more than once.",
+      "primary_is_secondary": "The main entity cannot be selected here too.",
+      "entity_in_other_entry": "An entity already belongs to another accessory of this integration.",
+      "cover_not_supported": "The cover must support open and close, and cannot be a garage door, gate or door.",
+      "port_in_use": "This port is already in use."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Change the accessory",
+        "description": "The pairing is kept. A removed switch disappears from Apple Home, along with its scenes and automations.",
+        "data": {
+          "name": "Name in Apple Home",
+          "primary": "Main entity",
+          "secondary": "Switches",
+          "port": "Port"
+        },
+        "data_description": {
+          "primary": "A cover. Garage doors, gates and doors are not supported.",
+          "secondary": "Each one becomes a switch of the same accessory. Switches are named after their entities.",
+          "port": "Every accessory needs its own port. Apple devices must be able to reach it."
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "Enter a name with letters or digits, up to 64 characters.",
+      "entity_not_found": "An entity does not exist.",
+      "domain_not_supported": "Only a cover is supported as the main entity, and only switches below it.",
+      "entity_duplicated": "An entity is selected more than once.",
+      "primary_is_secondary": "The main entity cannot be selected here too.",
+      "entity_in_other_entry": "An entity already belongs to another accessory of this integration.",
+      "cover_not_supported": "The cover must support open and close, and cannot be a garage door, gate or door.",
+      "port_in_use": "This port is already in use."
+    }
+  },
+  "issues": {
+    "duplicate_exposure": {
+      "title": "{name} is shown twice in Apple Home",
+      "description": "These built-in HomeKit bridges also include entities of {name}:\n\n{bridges}\n\nExclude them in the options of the listed bridges. This integration never changes those bridges for you."
+    }
+  }
+}

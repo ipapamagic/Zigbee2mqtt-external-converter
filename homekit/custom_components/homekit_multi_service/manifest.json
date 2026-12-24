@@ -1,0 +1,13 @@
+{
+  "domain": "homekit_multi_service",
+  "name": "HomeKit Multi-Service Accessory",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["homekit", "network", "zeroconf"],
+  "documentation": "https://www.home-assistant.io/integrations/homekit/",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "loggers": ["pyhap"],
+  "requirements": [],
+  "version": "1.0.0"
+}

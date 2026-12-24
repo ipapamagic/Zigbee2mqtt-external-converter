@@ -1,0 +1,66 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "把多個實體合併成一台 HomeKit 配件",
+        "description": "這會建立一個新的 HomeKit bridge，需要另外配對。內建的 HomeKit Bridge 不會被更動。",
+        "data": {
+          "name": "Apple Home 顯示的名稱",
+          "primary": "主要實體",
+          "secondary": "開關",
+          "port": "連接埠"
+        },
+        "data_description": {
+          "primary": "一個 cover。不支援車庫門、大門和門。",
+          "secondary": "每一個都會成為同一台配件裡的開關，名稱取自實體名稱。",
+          "port": "每台配件要用不同的連接埠，而且 Apple 裝置必須連得到。"
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "請輸入含有文字或數字的名稱，最多 64 個字。",
+      "entity_not_found": "有實體不存在。",
+      "domain_not_supported": "主要實體只支援 cover，其餘只支援 switch。",
+      "entity_duplicated": "有實體重複選取。",
+      "primary_is_secondary": "主要實體不能同時選在這裡。",
+      "entity_in_other_entry": "有實體已屬於這個整合的另一台配件。",
+      "cover_not_supported": "cover 必須支援開與關，而且不能是車庫門、大門或門。",
+      "port_in_use": "這個連接埠已被使用。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "修改配件",
+        "description": "配對會保留。移除的開關會從 Apple Home 消失，用到它的場景和自動化也會失效。",
+        "data": {
+          "name": "Apple Home 顯示的名稱",
+          "primary": "主要實體",
+          "secondary": "開關",
+          "port": "連接埠"
+        },
+        "data_description": {
+          "primary": "一個 cover。不支援車庫門、大門和門。",
+          "secondary": "每一個都會成為同一台配件裡的開關，名稱取自實體名稱。",
+          "port": "每台配件要用不同的連接埠，而且 Apple 裝置必須連得到。"
+        }
+      }
+    },
+    "error": {
+      "invalid_name": "請輸入含有文字或數字的名稱，最多 64 個字。",
+      "entity_not_found": "有實體不存在。",
+      "domain_not_supported": "主要實體只支援 cover，其餘只支援 switch。",
+      "entity_duplicated": "有實體重複選取。",
+      "primary_is_secondary": "主要實體不能同時選在這裡。",
+      "entity_in_other_entry": "有實體已屬於這個整合的另一台配件。",
+      "cover_not_supported": "cover 必須支援開與關，而且不能是車庫門、大門或門。",
+      "port_in_use": "這個連接埠已被使用。"
+    }
+  },
+  "issues": {
+    "duplicate_exposure": {
+      "title": "{name} 在 Apple Home 重複出現",
+      "description": "下列內建 HomeKit bridge 也包含 {name} 的實體：\n\n{bridges}\n\n請到上列 bridge 的選項排除它們。這個整合不會替你修改那些 bridge。"
+    }
+  }
+}
