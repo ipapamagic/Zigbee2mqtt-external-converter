@@ -204,6 +204,116 @@ async function testGroups(publish, names) {
     console.log('群組測試通過');
 }
 
+/**
+ * Position debounce with the real MQTT client class, event bus and Publish extension of Zigbee2MQTT and real timers.
+ * Messages enter through Mqtt.onMessage, like messages from the broker, and nothing waits for the previous one.
+ */
+async function testDebounce(names) {
+    const EventBus = load('eventBus');
+    const Mqtt = load('mqtt');
+    const Publish = load('extension/publish');
+    const logger = load('util/logger');
+    const bus = new EventBus();
+    const client = new Mqtt(bus);
+    const states = [];
+    const publish = new Publish(names, client, {get: () => ({})}, async (entity, payload) => void states.push(payload), bus, noop, noop, noop);
+    await publish.start();
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const errors = [];
+    const originalError = logger.error;
+    logger.error = (message) => void errors.push(String(message));
+
+    const originalWrite = endpoint.write;
+    let writes = [];
+    let start;
+    let write = async () => {};
+    endpoint.write = async (cluster, payload) => {
+        const [[id, {value}]] = Object.entries(payload);
+        writes.push({id: Number(id), value, at: Date.now() - start});
+        await write(Number(id));
+    };
+    const begin = () => {
+        writes = [];
+        errors.length = 0;
+        start = Date.now();
+    };
+    const send = (topic, payload) => client.onMessage(`zigbee2mqtt/${topic}`, Buffer.from(typeof payload === 'string' ? payload : JSON.stringify(payload)));
+    const sent = () => writes.map(({id, value}) => [id, value]);
+
+    // The case seen in use: 98, 68, 66 about one second apart
+    begin();
+    for (const position of [98, 68, 66]) {
+        send('airer-h1/airer/set', {position});
+        if (position !== 66) await sleep(1000);
+    }
+    await sleep(1500);
+    assert.deepEqual(sent(), [[680, 34]]);
+    assert.ok(writes[0].at >= 3150, `${writes[0].at} ms`);
+
+    // Stop is not queued behind the waiting position, and the position is not sent afterwards
+    for (const [topic, payload] of [['airer-h1/airer/set', 'STOP'], ['airer-h1/set', {state_airer: 'STOP'}], ['airer-h1/set/state_airer', 'STOP']]) {
+        begin();
+        send('airer-h1/set', {position_airer: 20});
+        await sleep(100);
+        send(topic, payload);
+        await sleep(0);
+        assert.deepEqual(sent(), [[679, 0]]);
+        assert.ok(writes[0].at < 600, `${writes[0].at} ms`);
+        await sleep(1300);
+        assert.deepEqual(sent(), [[679, 0]]);
+    }
+
+    // The light and the other functions are not held up by a waiting position
+    begin();
+    send('airer-h1/airer/set', {position: 50});
+    send('airer-h1/set', {heat_drying: false});
+    await sleep(0);
+    assert.deepEqual(sent(), [[689, 0]]);
+    send('airer-h1/airer/set', 'OPEN');
+    await sleep(1300);
+    assert.deepEqual(sent(), [[689, 0], [679, 1]]);
+    assert.deepEqual(errors, []);
+
+    // Stop and position in one message, in both orders: only stop is sent, at once
+    for (const message of [{position_airer: 20, state_airer: 'STOP'}, {state_airer: 'STOP', position_airer: 20}]) {
+        begin();
+        send('airer-h1/set', message);
+        await sleep(50);
+        assert.deepEqual(sent(), [[679, 0]], JSON.stringify(message));
+        await sleep(1300);
+        assert.deepEqual(sent(), [[679, 0]]);
+        assert.equal(errors.length, 1);
+    }
+
+    // A failed write appears in the log and no state is published
+    begin();
+    write = async () => {
+        throw new Error('no response');
+    };
+    send('airer-h1/airer/set', {position: 50});
+    await sleep(1300);
+    assert.deepEqual(sent(), [[680, 50]]);
+    assert.match(errors.join(), /Publish 'set' 'position' to '.+' failed: 'Error: no response'/);
+    assert.deepEqual(states, []);
+
+    // Stop while the position is being sent: at once, and again after the position has ended
+    write = (id) => (id === 680 ? sleep(500) : Promise.resolve());
+    begin();
+    send('airer-h1/airer/set', {position: 20});
+    await sleep(1300);
+    send('airer-h1/airer/set', 'STOP');
+    await sleep(0);
+    assert.deepEqual(sent(), [[680, 80], [679, 0]]);
+    await sleep(700);
+    assert.deepEqual(sent(), [[680, 80], [679, 0], [679, 0]]);
+    assert.deepEqual(errors, []);
+
+    endpoint.write = originalWrite;
+    logger.error = originalError;
+    bus.removeListeners(publish);
+    console.log('Debounce tests passed');
+}
+
 // 上游的 sleep 不會讓程序保持執行。沒有這兩行，測試可能中途結束卻回報成功。
 process.exitCode = 1;
 setInterval(() => {}, 1000);
@@ -279,6 +389,7 @@ setInterval(() => {}, 1000);
         assert.deepEqual(await send(`airer-h1/set/${name}`, payload_off), [set(id, 0)]);
     }
     assert.deepEqual(await send('airer-h1/set', JSON.stringify({air_drying: false, disinfection: false})), [set(688, 0), set(690, 0)]);
+    await testDebounce(names);
     await testGroups(publish, names);
     await extension.stop();
     console.log('整合測試通過');

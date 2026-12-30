@@ -107,6 +107,16 @@ To read the current values from the rack, publish to `zigbee2mqtt/<friendly_name
 
 Home Assistant gets a cover for the rack, a light, and switches for air drying, heat drying and disinfection.
 
+### Position commands are delayed
+
+A slider can send several positions while you drag it. The converter therefore waits 1.2 seconds after a position command and sends only the last one. For example, 98, 68 and 66 sent one second apart move the rack to 66 only.
+
+- `STOP`, `OPEN` and `CLOSE` are not delayed. They cancel a position that has not been sent yet. If another move is still being sent, `OPEN` and `CLOSE` wait until that has finished, `STOP` does not.
+- If a position is already being sent when `STOP` arrives, `STOP` is sent at once and again after that position has finished, because the position could arrive last. The rack may beep a second time.
+- Do not combine a position with `state_airer` in one message. The position is refused, and the log shows an error.
+- Other properties in the same message as a position may have to wait for it. Send them separately.
+- A position that keeps changing in less than 1.2 seconds is not sent until the changes end.
+
 ### Setting the limits with the remote control
 
 These steps come from page 10 of the [official manual](https://static-resource.aqara.com/temp/%E8%AF%B4%E6%98%8E%E4%B9%A6%EF%BC%9AAqara%E6%99%BA%E8%83%BD%E6%99%BE%E8%A1%A3%E6%9C%BAH1%E8%AF%B4%E6%98%8E%E4%B9%A6_1656555931326.pdf) (Chinese). The manual describes them for a rack that is not paired. Whether they work while it is paired is not confirmed.
@@ -140,6 +150,9 @@ These steps come from page 10 of the [official manual](https://static-resource.a
 ## Limitations
 
 - The limits cannot be set over Zigbee, because the command is unknown.
+- The delay for position commands was tested with the real Zigbee2MQTT code and simulated devices, not on a rack.
+- Stopping the rack with its remote control does not cancel a position command that is still waiting, because the converter only sees that the motor stopped, not why.
+- The Zigbee adapter may send commands to one device one after another. If the connection is poor, `STOP` can then wait in the adapter until the previous command ends. The converter cannot change that, so keep the remote control within reach.
 - It is not confirmed that the percentage is proportional to the height.
 - Reports for obstacles or overload are unknown.
 - Everything was tested on one rack. A user in [issue #27788](https://github.com/Koenkk/zigbee2mqtt/issues/27788) reported the opposite motor value for up, so check the direction on yours.
@@ -152,7 +165,9 @@ These steps come from page 10 of the [official manual](https://static-resource.a
 | The file was renamed to `.invalid` | Loading failed. Check the log, fix the cause, restore the name `aqara-airer-h1.mjs` and restart |
 | The rack properties are missing or do not update | Restart Zigbee2MQTT. Saving the converter without a restart can leave the private cluster unregistered |
 | The position or motor state is outdated | The stop report was probably lost. Read the value again with `/get` or the refresh button |
+| The rack starts about a second after a position command | This is intended, see [Position commands are delayed](#position-commands-are-delayed) |
 | `state` does not move the rack | `state` is the light. Use `state_airer` |
+| `Airer position ... ignored` | The message also contained `state_airer`. Send them separately |
 | `Invalid airer position` | Use a number from 0 to 100, not a string |
 | `... is not supported in groups` | Send the command to the rack, not to a group |
 | The rack moves the wrong way | Stop it with the remote control and [open an issue](https://github.com/ipapamagic/Zigbee2mqtt-external-converter/issues) with a debug log. Remove network keys and device addresses first |

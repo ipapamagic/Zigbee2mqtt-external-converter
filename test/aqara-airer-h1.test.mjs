@@ -7,6 +7,7 @@ import {access as ea} from 'zigbee-herdsman-converters/lib/exposes';
 import source from '../external_converters/aqara-airer-h1.mjs';
 
 const NAME = 'aqara-airer-h1.mjs';
+const DEBOUNCE = 1200;
 
 // 上游以 constructor 名稱判斷 entity 種類，所以 class 必須叫 Endpoint。
 class Endpoint {
@@ -193,11 +194,16 @@ test('升降停：寫入內容與 IPa 實機測試的指令完全相同', async 
     assert.deepEqual(calls, []);
 });
 
-test('定位：100 = 最高（設備 0）、0 = 最低（設備 100），不接受無效值', async () => {
+test('定位：100 = 最高（設備 0）、0 = 最低（設備 100），不接受無效值', async (t) => {
+    t.mock.timers.enable({apis: ['setTimeout']});
     const {device, endpoint, calls} = mockDevice();
     const definition = await load(device);
     const position = definition.toZigbee.find((c) => c.key.includes('position'));
-    for (const value of [90, 100, 0, 49.6]) assert.equal(await position.convertSet(endpoint, 'position', value, {}), undefined);
+    for (const value of [90, 100, 0, 49.6]) {
+        const result = position.convertSet(endpoint, 'position', value, {});
+        t.mock.timers.tick(DEBOUNCE);
+        assert.equal(await result, undefined);
+    }
     assert.deepEqual(
         calls,
         // 第一筆與 IPa 實機測試的 680 = 10 相同
@@ -224,7 +230,8 @@ test('風乾、烘乾、消毒：寫入內容與 IPa 實機測試相同', async 
     );
 });
 
-test('傳送失敗時只有停止、風乾關、消毒關會重送一次；烘乾關不重送，避免略過散熱', async () => {
+test('傳送失敗時只有停止、風乾關、消毒關會重送一次；烘乾關不重送，避免略過散熱', async (t) => {
+    t.mock.timers.enable({apis: ['setTimeout']});
     const definition = await load(mockDevice().device);
     const find = (key) => definition.toZigbee.find((c) => c.key.includes(key) && (key !== 'state' || c.endpoints?.includes('airer')));
     const cases = [['state', 'OPEN', 1], ['state', 'CLOSE', 1], ['state', 'STOP', 2], ['position', 50, 1], ['air_drying', true, 1], ['air_drying', false, 2]];
@@ -232,7 +239,9 @@ test('傳送失敗時只有停止、風乾關、消毒關會重送一次；烘�
         let attempts = 0;
         const failing = new Endpoint();
         failing.write = async () => (attempts++, Promise.reject(new Error('timeout')));
-        await assert.rejects(() => find(key).convertSet(failing, key, value, {}), /timeout/);
+        const result = assert.rejects(() => find(key).convertSet(failing, key, value, {}), /timeout/);
+        t.mock.timers.tick(DEBOUNCE);
+        await result;
         assert.equal(attempts, expected, `${key} ${value}`);
     }
 });
@@ -307,7 +316,8 @@ test('實機用過的查詢與 CAPTURE.md 的讀取編碼為唯讀 ZCL 查詢', 
     assert.equal(encode('read', [679, 680, 688, 689, 690].map((attrId) => ({attrId}))), '145f110100a702a802b002b102b202');
 });
 
-test('行程設定未驗證：只有五個已實測的 0xFCC0 屬性可寫，校正相關輸入都不處理', async () => {
+test('行程設定未驗證：只有五個已實測的 0xFCC0 屬性可寫，校正相關輸入都不處理', async (t) => {
+    t.mock.timers.enable({apis: ['setTimeout']});
     const {device, endpoint, calls} = mockDevice();
     const definition = await load(device);
     const keys = definition.toZigbee.flatMap((c) => c.key ?? []);
@@ -318,7 +328,11 @@ test('行程設定未驗證：只有五個已實測的 0xFCC0 屬性可寫，校
     // 對每個會寫入 0xFCC0 的 converter 送出所有合法值，收集實際寫入的屬性
     const airer = (key) => definition.toZigbee.find((c) => c.key.includes(key) && (key !== 'state' || c.endpoints?.includes('airer')));
     for (const value of ['OPEN', 'CLOSE', 'STOP']) await airer('state').convertSet(endpoint, 'state', value, {});
-    for (let value = 0; value <= 100; value++) await airer('position').convertSet(endpoint, 'position', value, {});
+    for (let value = 0; value <= 100; value++) {
+        const result = airer('position').convertSet(endpoint, 'position', value, {});
+        t.mock.timers.tick(DEBOUNCE);
+        await result;
+    }
     for (const key of ['air_drying', 'heat_drying', 'disinfection']) {
         for (const value of [true, false]) await airer(key).convertSet(endpoint, key, value, {});
     }
@@ -366,4 +380,242 @@ test('CAPTURE.md 給使用者的指令只有讀取，且不含識別資訊', () 
         // 254 = 序號，672／673 可能含遙控器識別碼
         for (const id of [254, 672, 673]) assert.ok(!payload.read.attributes.includes(id), String(id));
     }
+});
+
+/**
+ * A rack with mocked timers. Every write is listed as [attribute, value] and stays open until it is settled by the test
+ * when `manual` is set.
+ */
+async function motorSetup(t, {manual = false, address = '0x0000000000000000'} = {}) {
+    if (!t.timersMocked) t.mock.timers.enable({apis: ['setTimeout']});
+    t.timersMocked = true;
+    const {device, endpoint} = mockDevice();
+    endpoint.deviceIeeeAddress = address;
+    const definition = await load(device);
+    const writes = [];
+    const open = [];
+    endpoint.write = (cluster, payload) => {
+        const [[id, {value}]] = Object.entries(payload);
+        writes.push([Number(id), value]);
+        return manual ? new Promise((resolve, reject) => open.push({resolve, reject})) : Promise.resolve();
+    };
+    const find = (key) => definition.toZigbee.find((c) => c.key.includes(key) && c.endpoints?.includes('airer'));
+    const set = (key) => (value, message = {[key]: value}) => find(key).convertSet(endpoint, key, value, {message});
+    return {definition, writes, open, position: set('position'), state: set('state')};
+}
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const [UP, DOWN, STOP] = [1, 2, 0].map((value) => [679, value]);
+const at = (position) => [680, 100 - position];
+
+test('debounce: a single position is sent once, after 1.2 seconds', async (t) => {
+    const {writes, position} = await motorSetup(t);
+    const result = position(66);
+    t.mock.timers.tick(DEBOUNCE - 1);
+    await flush();
+    assert.deepEqual(writes, []);
+    t.mock.timers.tick(1);
+    assert.equal(await result, undefined, 'no optimistic state');
+    t.mock.timers.tick(60000);
+    await flush();
+    assert.deepEqual(writes, [at(66)]);
+});
+
+test('debounce: 98, 68, 66 one second apart only sends 66, an invalid value replaces nothing', async (t) => {
+    const {writes, position, state} = await motorSetup(t);
+    const results = [position(98)];
+    t.mock.timers.tick(1000);
+    results.push(position(68));
+    t.mock.timers.tick(1000);
+    results.push(position(66));
+    t.mock.timers.tick(600);
+    for (const value of [null, '50', 101]) await assert.rejects(position(value), /Invalid airer position/);
+    await assert.rejects(state('ON'), /Invalid airer command/);
+    assert.deepEqual(writes, []);
+    t.mock.timers.tick(600);
+    assert.deepEqual(await Promise.all(results), [undefined, undefined, undefined]);
+    assert.deepEqual(writes, [at(66)]);
+});
+
+test('debounce: positions further apart are both sent', async (t) => {
+    const {writes, position} = await motorSetup(t);
+    for (const value of [98, 66]) {
+        const result = position(value);
+        t.mock.timers.tick(DEBOUNCE);
+        await result;
+    }
+    assert.deepEqual(writes, [at(98), at(66)]);
+});
+
+test('debounce: stop, up and down are sent at once and cancel the pending position', async (t) => {
+    for (const [command, expected] of [['STOP', STOP], ['OPEN', UP], ['CLOSE', DOWN]]) {
+        const {writes, position, state} = await motorSetup(t);
+        const cancelled = position(20);
+        t.mock.timers.tick(DEBOUNCE - 1);
+        const result = state(command);
+        assert.deepEqual(writes, [expected], `${command} is written before anything is awaited`);
+        await Promise.all([cancelled, result]);
+        t.mock.timers.tick(60000);
+        await flush();
+        assert.deepEqual(writes, [expected], 'the old position is not sent later');
+    }
+});
+
+test('debounce: stop in the same tick as the timer still cancels the position', async (t) => {
+    const {writes, position, state} = await motorSetup(t);
+    const cancelled = position(20);
+    t.mock.timers.tick(DEBOUNCE);
+    const result = state('STOP');
+    await Promise.all([cancelled, result]);
+    assert.deepEqual(writes, [STOP]);
+});
+
+test('debounce: a new position after stop is sent', async (t) => {
+    const {writes, position, state} = await motorSetup(t);
+    position(20);
+    await state('STOP');
+    const result = position(80);
+    t.mock.timers.tick(DEBOUNCE);
+    await result;
+    assert.deepEqual(writes, [STOP, at(80)]);
+});
+
+for (const outcome of ['resolve', 'reject']) {
+    test(`stop race: a position being sent is stopped again after it ends (${outcome})`, async (t) => {
+        const {writes, open, position, state} = await motorSetup(t, {manual: true});
+        const moving = position(20);
+        const movingEnd = outcome === 'reject' ? assert.rejects(moving, /timeout/) : moving;
+        t.mock.timers.tick(DEBOUNCE);
+        await flush();
+        const stopping = state('STOP');
+        assert.deepEqual(writes, [at(20), STOP], 'stop does not wait for the position');
+        open[1].resolve();
+        await flush();
+        assert.equal(writes.length, 2);
+        open[0][outcome](new Error('timeout'));
+        await movingEnd;
+        await flush();
+        assert.deepEqual(writes, [at(20), STOP, STOP]);
+        open[2].resolve();
+        await stopping;
+    });
+}
+
+test('stop race: a position waiting for another one is cancelled and never sent', async (t) => {
+    const {writes, open, position, state} = await motorSetup(t, {manual: true});
+    const first = position(60);
+    t.mock.timers.tick(DEBOUNCE);
+    await flush();
+    const second = position(10);
+    t.mock.timers.tick(DEBOUNCE);
+    await flush();
+    assert.deepEqual(writes, [at(60)], 'two targets are not in flight together');
+    const stopping = state('STOP');
+    open[0].resolve();
+    open[1].resolve();
+    await flush();
+    open[2].resolve();
+    await Promise.all([first, second, stopping]);
+    assert.deepEqual(writes, [at(60), STOP, STOP]);
+});
+
+test('stop race: the repeated stop does not interrupt a newer command', async (t) => {
+    const {writes, open, state} = await motorSetup(t, {manual: true});
+    const down = state('CLOSE');
+    const stopping = state('STOP');
+    const up = state('OPEN');
+    open[0].resolve();
+    open[1].resolve();
+    await flush();
+    open.slice(2).forEach((x) => x.resolve());
+    await flush();
+    open.slice(3).forEach((x) => x.resolve());
+    await Promise.all([down, stopping, up]);
+    assert.deepEqual(writes.slice(0, 2), [DOWN, STOP]);
+    assert.deepEqual(writes.at(-1), UP);
+});
+
+test('stop race: a failed stop is reported, also when it is the repeated one', async (t) => {
+    const {writes, open, state} = await motorSetup(t, {manual: true});
+    const down = state('CLOSE');
+    const stopping = assert.rejects(state('STOP'), /stop failed/);
+    open[0].resolve();
+    open[1].resolve();
+    await down;
+    await flush();
+    open[2].reject(new Error('stop failed'));
+    await flush();
+    open[3].reject(new Error('stop failed'));
+    await stopping;
+    assert.deepEqual(writes, [DOWN, STOP, STOP, STOP]);
+});
+
+test('debounce: a failed write is reported to the last position only and does not block the next one', async (t) => {
+    const {writes, open, position} = await motorSetup(t, {manual: true});
+    const replaced = position(70);
+    const failing = assert.rejects(position(66), /timeout/);
+    t.mock.timers.tick(DEBOUNCE);
+    assert.equal(await replaced, undefined);
+    open[0].reject(new Error('timeout'));
+    await failing;
+    const next = position(50);
+    t.mock.timers.tick(DEBOUNCE);
+    await flush();
+    open[1].resolve();
+    await next;
+    assert.deepEqual(writes, [at(66), at(50)]);
+});
+
+test('debounce: a position in the same message as stop, up or down is refused at once', async (t) => {
+    const {writes, position, state} = await motorSetup(t);
+    for (const command of ['STOP', 'open', 'CLOSE']) {
+        await assert.rejects(position(20, {position: 20, state: command}), /ignored, the same message contains/);
+    }
+    await state('STOP');
+    t.mock.timers.tick(60000);
+    await flush();
+    assert.deepEqual(writes, [STOP]);
+    // The state of the light does not matter
+    const result = position(20, {position: 20, state: 'ON'});
+    t.mock.timers.tick(DEBOUNCE);
+    await result;
+    assert.deepEqual(writes, [STOP, at(20)]);
+});
+
+test('debounce: devices do not influence each other', async (t) => {
+    const a = await motorSetup(t, {address: '0x000000000000000a'});
+    const b = await motorSetup(t, {address: '0x000000000000000b'});
+    const results = [a.position(30), b.position(40)];
+    await a.state('STOP');
+    t.mock.timers.tick(DEBOUNCE);
+    await Promise.all(results);
+    assert.deepEqual(a.writes, [STOP]);
+    assert.deepEqual(b.writes, [at(40)]);
+});
+
+test('debounce: removing the device or stopping Zigbee2MQTT clears only the timer of that device', async (t) => {
+    const a = await motorSetup(t, {address: '0x000000000000000a'});
+    const b = await motorSetup(t, {address: '0x000000000000000b'});
+    const results = [a.position(30), b.position(40)];
+    await a.definition.onEvent({type: 'stop', data: {ieeeAddr: '0x000000000000000a'}});
+    await a.definition.onEvent({type: 'stop', data: {ieeeAddr: '0x000000000000000c'}});
+    await results[0];
+    t.mock.timers.tick(DEBOUNCE);
+    await results[1];
+    assert.deepEqual(a.writes, []);
+    assert.deepEqual(b.writes, [at(40)]);
+});
+
+test('debounce: stop also cancels a position of the previously loaded converter file', async (t) => {
+    const {writes, position} = await motorSetup(t);
+    const cancelled = position(20);
+    const {default: reloaded} = await import('../external_converters/aqara-airer-h1.mjs?reloaded');
+    const endpoint = new Endpoint();
+    const sent = [];
+    endpoint.write = async (cluster, payload) => void sent.push(payload);
+    await reloaded.toZigbee.find((c) => c.key.includes('state') && c.endpoints.includes('airer')).convertSet(endpoint, 'state', 'STOP', {});
+    await cancelled;
+    t.mock.timers.tick(60000);
+    await flush();
+    assert.deepEqual(writes, []);
+    assert.equal(sent.length, 1);
 });

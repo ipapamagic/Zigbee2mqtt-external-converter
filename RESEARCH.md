@@ -89,6 +89,12 @@ Attributes that may be related, for reading only: 674, 681, 682, 683, 685, 686, 
 - **Position accepts numbers only**, so an empty value cannot be read as 0 and lower the rack. The percentage is inverted (100 - raw value) to match Home Assistant, where 100 is open.
 - **No optimistic updates.** The state changes when the device reports it.
 - **Limited retries.** Stop, air drying off and disinfection off are sent again once after a failure. Commands that start something are not repeated, so they cannot run late. Heat drying off is not repeated either (see above).
+- **Position commands use a trailing debounce of 1.2 seconds.** Dragging a slider sent 98, 68 and 66 about one second apart, and every write moved the rack. Findings in Zigbee2MQTT 2.14.4 that shaped the implementation:
+  - Every MQTT message is handled on its own, without waiting for the previous one. A waiting `convertSet` therefore does not hold up a later stop. It stays pending until the write has finished, so that a failure reaches the normal error log. Replaced and cancelled commands end without a state.
+  - The properties of one message are handled one after another. A position together with an up, down or stop command is refused, otherwise it would delay the stop or start the rack again after it.
+  - A write that has been handed to the adapter cannot be recalled. Stop is sent at once and repeated when the earlier move has finished, unless a newer motor command was sent. Moves never overlap, so an old target cannot arrive last.
+  - The Z-Stack adapter queues requests per device, so there a stop waits for the request before it, including its retries.
+  - The state is kept per device in the shared store of zigbee-herdsman-converters. It survives a reload of the converter file, and the pending timer is cleared when the device is removed or Zigbee2MQTT stops.
 - **Groups are refused.** Zigbee2MQTT ignores the `endpoints` of a converter for groups and uses the first converter that matches the key. A group-only copy of the light converter therefore comes first, and every rack converter checks that it is addressing a single device. `default` comes first in the endpoint map, so that a group light state is not stored as `state_airer`.
 - **Two cluster names are handled.** When the converter is saved without a restart, `0xFCC0` is not registered by name and messages arrive as `64704`.
 - **`lumi_specific` is not used**, because it would apply the property meanings of other models.
